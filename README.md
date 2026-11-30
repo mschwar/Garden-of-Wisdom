@@ -2,6 +2,10 @@
 
 Curated multi-tradition quote collection (`quotes.csv` and `sources.csv`), static client-side quote browser (`browser/`), and verified homepage preview export (`exports/bahai-homepage-preview/v1/`).
 
+## TL;DR
+
+Garden of Wisdom holds 324 curated quotes from many spiritual traditions, stored as CSV (comma-separated values) files. A static browser on GitHub Pages lets anyone search them, and a verified export supplies Bahá'í quotes to downstream sites. Run the checks under Verification before changing any data.
+
 ## Repository Layout
 
 - `quotes.csv` — 324 curated quotes with tradition, author, source reference, item type, and verification status.
