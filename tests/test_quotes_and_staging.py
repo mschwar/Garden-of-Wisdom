@@ -50,6 +50,7 @@ def test_validate_quotes_handles_non_digit_and_mixed_ids(tmp_path: Path) -> None
             "item_type": "excerpt",
             "verification_status": "verified",
             "has_unresolved_glyph": "false",
+            "source_url": "https://example.org/gita/2-47",
         },
         {
             "id": "cand-beta",
@@ -62,6 +63,7 @@ def test_validate_quotes_handles_non_digit_and_mixed_ids(tmp_path: Path) -> None
             "item_type": "excerpt",
             "verification_status": "verified",
             "has_unresolved_glyph": "false",
+            "source_url": "none",
         },
         {
             "id": "10",
@@ -74,6 +76,7 @@ def test_validate_quotes_handles_non_digit_and_mixed_ids(tmp_path: Path) -> None
             "item_type": "oral-attribution",
             "verification_status": "unverified",
             "has_unresolved_glyph": "false",
+            "source_url": "",
         },
         {
             "id": "cand-gamma",
@@ -86,6 +89,7 @@ def test_validate_quotes_handles_non_digit_and_mixed_ids(tmp_path: Path) -> None
             "item_type": "oral-attribution",
             "verification_status": "unverified",
             "has_unresolved_glyph": "false",
+            "source_url": "",
         },
     ]
     with quotes_csv.open("w", encoding="utf-8", newline="") as fh:
@@ -246,24 +250,28 @@ function makeEnv(fetchImpl) {{
   const badSources = makeEnv(async (url) => ({{
     ok: url.includes('quotes.csv'),
     status: url.includes('sources.csv') ? 500 : 200,
-    text: async () => 'id,quote_text,tradition,source_ref,author,tags,source_id,item_type,verification_status,has_unresolved_glyph\\n',
+    text: async () => 'id,quote_text,tradition,source_ref,author,tags,source_id,item_type,verification_status,has_unresolved_glyph,source_url\\n',
   }}));
   await new Promise((r) => setTimeout(r, 20));
   if (!badSources.elements['results'].textContent.includes('HTTP 500')) {{
     throw new Error('Expected HTTP 500 failure message on sources.csv');
   }}
 
-  // 3) parseCSV empty input + sort-dir data-dir attribute sync
+  // 3) parseCSV empty input + sort-dir data-dir attribute sync + source_url column compatibility
   const okEnv = makeEnv(async (url) => ({{
     ok: true,
     status: 200,
     text: async () => url.includes('quotes.csv')
-      ? 'id,quote_text,tradition,source_ref,author,tags,source_id,item_type,verification_status,has_unresolved_glyph\\n1,Hello,Test,Ref 1,Author,tag,s1,excerpt,verified,false\\n'
+      ? 'id,quote_text,tradition,source_ref,author,tags,source_id,item_type,verification_status,has_unresolved_glyph,source_url\\n1,Hello,Test,Ref 1,Author,tag,s1,excerpt,verified,false,https://www.bahai.org/library/\\n'
       : 'source_id,source_title,notes\\ns1,Book,ok\\n',
   }}));
   await new Promise((r) => setTimeout(r, 20));
   if (okEnv.ctx.parseCSV('').length !== 0 || okEnv.ctx.parseCSV('   \\n').length !== 0) {{
     throw new Error('parseCSV empty input did not return []');
+  }}
+  const parsedUrl = vm.runInContext('state.quotes[0].source_url', okEnv.ctx);
+  if (parsedUrl !== 'https://www.bahai.org/library/') {{
+    throw new Error('Expected parsed source_url on quote row, got ' + parsedUrl);
   }}
   const sortBtn = okEnv.elements['sort-dir'];
   sortBtn.listeners.click({{ currentTarget: sortBtn, target: sortBtn }});
@@ -280,3 +288,195 @@ function makeEnv(fetchImpl) {{
     res = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
     assert res.returncode == 0, res.stdout + res.stderr
     assert "BROWSER_CHECKS_PASS" in res.stdout
+
+
+def _write_fixture_corpus(tmp_path: Path, quote_rows: list[dict[str, str]], fieldnames: list[str] | None = None) -> tuple[Path, Path]:
+    quotes_csv = tmp_path / "quotes.csv"
+    sources_csv = tmp_path / "sources.csv"
+    with sources_csv.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["source_id", "source_title", "notes"])
+        writer.writerow(["12", "Official Baha'i Writings", "test"])
+
+    cols = fieldnames or list(quote_rows[0].keys())
+    with quotes_csv.open("w", encoding="utf-8", newline="") as fh:
+        dict_writer = csv.DictWriter(fh, fieldnames=cols)
+        dict_writer.writeheader()
+        dict_writer.writerows(quote_rows)
+    return quotes_csv, sources_csv
+
+
+def _base_valid_rows() -> list[dict[str, str]]:
+    """Minimal valid corpus satisfying validator's generic-citation vacuity guard."""
+    return [
+        {
+            "id": "1",
+            "quote_text": "First oral proverb about patience.",
+            "tradition": "Folklore",
+            "source_ref": "Oral Tradition",
+            "author": "Traditional",
+            "tags": "patience",
+            "source_id": "",
+            "item_type": "oral-attribution",
+            "verification_status": "unverified",
+            "has_unresolved_glyph": "false",
+            "source_url": "",
+        },
+        {
+            "id": "2",
+            "quote_text": "Second oral proverb about kindness.",
+            "tradition": "Folklore",
+            "source_ref": "Oral Tradition",
+            "author": "Traditional",
+            "tags": "kindness",
+            "source_id": "",
+            "item_type": "oral-attribution",
+            "verification_status": "unverified",
+            "has_unresolved_glyph": "false",
+            "source_url": "",
+        },
+    ]
+
+
+def test_validate_quotes_enforces_source_url_contract(tmp_path: Path) -> None:
+    def run_val(rows: list[dict[str, str]], fieldnames: list[str] | None = None) -> subprocess.CompletedProcess[str]:
+        q_csv, s_csv = _write_fixture_corpus(tmp_path, rows, fieldnames=fieldnames)
+        return subprocess.run(
+            [sys.executable, str(VALIDATE_QUOTES), "--quotes", str(q_csv), "--sources", str(s_csv)],
+            cwd="/tmp",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # 1) Verified row with https URL, http URL, and explicit 'none' sentinel all pass; unverified/disputed blank pass.
+    valid_rows = _base_valid_rows() + [
+        {
+            "id": "3",
+            "quote_text": "Verified quote with canonical HTTPS URL.",
+            "tradition": "Baha'i",
+            "source_ref": "Gleanings, CXVII",
+            "author": "Bahá’u’lláh",
+            "tags": "unity",
+            "source_id": "12",
+            "item_type": "excerpt",
+            "verification_status": "verified",
+            "has_unresolved_glyph": "false",
+            "source_url": "https://www.bahai.org/library/authoritative-texts/bahaullah/gleanings-writings-bahaullah/6",
+        },
+        {
+            "id": "4",
+            "quote_text": "Verified print-only quote using explicit none sentinel.",
+            "tradition": "Baha'i",
+            "source_ref": "Print Book, p. 12",
+            "author": "Author",
+            "tags": "test",
+            "source_id": "12",
+            "item_type": "excerpt",
+            "verification_status": "verified",
+            "has_unresolved_glyph": "false",
+            "source_url": "none",
+        },
+        {
+            "id": "5",
+            "quote_text": "Disputed quote with blank source_url.",
+            "tradition": "Baha'i",
+            "source_ref": "Some Book, p. 9",
+            "author": "Author",
+            "tags": "test",
+            "source_id": "12",
+            "item_type": "excerpt",
+            "verification_status": "disputed",
+            "has_unresolved_glyph": "false",
+            "source_url": "",
+        },
+    ]
+    res_ok = run_val(valid_rows)
+    assert res_ok.returncode == 0, res_ok.stdout + res_ok.stderr
+    assert "source_url: valid (1 verified URLs, 1 verified 'none' sentinels, 0 non-blank non-verified URLs)" in res_ok.stdout
+
+    # 2) Verified row with blank source_url fails.
+    bad_blank = _base_valid_rows() + [
+        {
+            **valid_rows[2],
+            "source_url": "",
+        }
+    ]
+    res_blank = run_val(bad_blank)
+    assert res_blank.returncode != 0
+    assert "verified row requires http(s) URL or 'none'" in res_blank.stdout
+
+    # 3) Verified row with malformed / non-http(s) / whitespace URLs fails.
+    for bad_url in (
+        "bahai.org/no-scheme",
+        "ftp://www.bahai.org/file",
+        "https://",
+        "https://www.bahai.org/has space",
+        "null",
+        "N/A",
+        " https://www.bahai.org/leading-space",
+    ):
+        res_bad = run_val(_base_valid_rows() + [{**valid_rows[2], "source_url": bad_url}])
+        assert res_bad.returncode != 0, f"Expected failure for verified source_url={bad_url!r}"
+        assert "rows with invalid source_url" in res_bad.stdout
+
+    # 4) Unverified row with malformed non-blank source_url fails (including 'none').
+    for bad_unverif in ("not-a-url", "none", "ftp://example.org"):
+        rows_bad_u = _base_valid_rows()
+        rows_bad_u[0]["source_url"] = bad_unverif
+        res_bad_u = run_val(rows_bad_u)
+        assert res_bad_u.returncode != 0, f"Expected failure for unverified source_url={bad_unverif!r}"
+        assert "rows with invalid source_url" in res_bad_u.stdout
+
+    # 5) Missing source_url column header fails.
+    no_col_rows = [{k: v for k, v in r.items() if k != "source_url"} for r in _base_valid_rows()]
+    res_missing_col = run_val(no_col_rows, fieldnames=list(no_col_rows[0].keys()))
+    assert res_missing_col.returncode != 0
+    assert "missing required column: source_url" in res_missing_col.stdout
+
+
+def test_bahai_source_urls_and_issue6_audit_mapping_consistent() -> None:
+    with (REPO_ROOT / "quotes.csv").open(encoding="utf-8", newline="") as qf:
+        reader = csv.DictReader(qf)
+        fieldnames = reader.fieldnames or []
+        quotes = {row["id"]: row for row in reader}
+
+    assert "source_url" in fieldnames
+
+    # G4 verified donors [3, 12, 15, 26] must carry exact canonical URLs from v1 mapping.json
+    g4_mapping = json.loads(
+        (REPO_ROOT / "exports" / "bahai-homepage-preview" / "v1" / "mapping.json").read_text(encoding="utf-8")
+    )
+    for donor in g4_mapping["donors"]:
+        gid = donor["garden_id"]
+        if donor["verdict"] == "accept":
+            assert quotes[gid]["verification_status"] == "verified"
+            assert quotes[gid]["source_url"] == donor["source_url"]
+        else:
+            assert quotes[gid]["verification_status"] == "unverified"
+            assert quotes[gid]["source_url"] == ""
+
+    # No unverified row in the corpus may be backfilled with a source_url
+    for qid, row in quotes.items():
+        if row["verification_status"] != "verified":
+            assert row["source_url"] == "", f"unverified row {qid} unexpectedly has source_url={row['source_url']!r}"
+
+    # Issue #6 audit mapping covers all 40 remaining Baha'i rows and matches quotes.csv byte-for-byte
+    audit_path = REPO_ROOT / "docs" / "audits" / "2026-12-11-bahai-primary-source-audit" / "mapping.json"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    bahai_ids = {qid for qid, row in quotes.items() if row["tradition"] == "Baha'i"}
+    g4_ids = {str(i) for i in audit["excluded_g4_ids"]}
+    audited_ids = {row["garden_id"] for row in audit["rows"]}
+    assert g4_ids.isdisjoint(audited_ids)
+    assert g4_ids | audited_ids == bahai_ids
+    assert len(audited_ids) == 40
+
+    for entry in audit["rows"]:
+        gid = entry["garden_id"]
+        qrow = quotes[gid]
+        assert qrow["quote_text"] == entry["csv_quote_text"]
+        assert qrow["author"] == entry["csv_author_after"]
+        assert qrow["source_ref"] == entry["csv_source_ref_after"]
+        assert qrow["item_type"] == entry["csv_item_type_after"]
+        assert qrow["verification_status"] == entry["csv_verification_status_after"]
+        assert qrow["source_url"] == entry["csv_source_url_after"]
