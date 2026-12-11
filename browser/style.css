@@ -188,7 +188,8 @@ header h1 { margin: 0 0 4px; font-size: 1.5rem; }
   margin: 8px 0 0;
 }
 .provenance dt { color: var(--muted); }
-.provenance dd { margin: 0; }
+.provenance dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.provenance dd a { color: var(--accent); }
 
 .actions {
   display: flex;

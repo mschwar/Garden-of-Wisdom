@@ -334,6 +334,7 @@ function render() {
     const entries = [
       ["item_type", q.item_type],
       ["verification_status", q.verification_status],
+      ["source_url", q.source_url || ""],
       ["source_id", q.source_id || "(unresolved)"],
       ["source manifest", source ? source.source_title : "(none linked)"],
       ["manifest notes", source ? source.notes : ""],
@@ -342,7 +343,16 @@ function render() {
       const dt = document.createElement("dt");
       dt.textContent = k;
       const dd = document.createElement("dd");
-      dd.textContent = v || "—";
+      if (k === "source_url" && /^https?:\/\//i.test(v)) {
+        const a = document.createElement("a");
+        a.href = v;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = v;
+        dd.appendChild(a);
+      } else {
+        dd.textContent = v || "—";
+      }
       dl.appendChild(dt);
       dl.appendChild(dd);
     });

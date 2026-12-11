@@ -44,6 +44,7 @@ import re
 import sys
 import unicodedata
 from collections import Counter
+from urllib.parse import urlparse
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -91,8 +92,18 @@ def citation_specificity(reference: str) -> str:
     return "specific" if _LOCATOR_PATTERN.search(value) else "generic"
 
 REQUIRED_FIELDS = ["id", "quote_text", "tradition", "source_ref", "author", "tags"]
+OPTIONAL_VALUE_COLUMNS = ["source_url"]
+SOURCE_URL_NULL_SENTINEL = "none"
 VALID_ITEM_TYPES = {"full-passage", "excerpt", "paraphrase", "oral-attribution", "unknown"}
 VALID_VERIFICATION_STATUSES = {"unverified", "verified", "disputed"}
+
+
+def is_well_formed_source_url(value: str) -> bool:
+    """Return True iff `value` is a well-formed http(s) URL with no whitespace."""
+    if not value or any(ch.isspace() for ch in value):
+        return False
+    parsed = urlparse(value)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc) and bool(parsed.hostname)
 
 # A pair is a near-duplicate candidate when they share an exact source_ref, or
 # when their text similarity exceeds this. See the module docstring for how the
@@ -189,7 +200,7 @@ def main(argv: list[str] | None = None):
         rows = list(reader)
         fieldnames = reader.fieldnames or []
 
-    for req in REQUIRED_FIELDS:
+    for req in REQUIRED_FIELDS + OPTIONAL_VALUE_COLUMNS:
         if req not in fieldnames:
             fail(f"missing required column: {req}")
             hard_failures += 1
@@ -235,6 +246,42 @@ def main(argv: list[str] | None = None):
     if bad_verif:
         fail(f"rows with invalid verification_status: {bad_verif}")
         hard_failures += 1
+
+    bad_source_urls = []
+    verified_url_count = 0
+    verified_none_count = 0
+    unverified_url_count = 0
+    if "source_url" in fieldnames:
+        for r in rows:
+            qid = r["id"]
+            status = r.get("verification_status", "")
+            raw_url = r.get("source_url") or ""
+            if raw_url != raw_url.strip():
+                bad_source_urls.append((qid, status, raw_url, "leading/trailing whitespace"))
+                continue
+            if status == "verified":
+                if not raw_url:
+                    bad_source_urls.append((qid, status, raw_url, "verified row requires http(s) URL or 'none'"))
+                elif raw_url == SOURCE_URL_NULL_SENTINEL:
+                    verified_none_count += 1
+                elif is_well_formed_source_url(raw_url):
+                    verified_url_count += 1
+                else:
+                    bad_source_urls.append((qid, status, raw_url, "invalid http(s) URL"))
+            elif raw_url:
+                if is_well_formed_source_url(raw_url):
+                    unverified_url_count += 1
+                else:
+                    bad_source_urls.append((qid, status, raw_url, "non-blank source_url on non-verified row must be a valid http(s) URL"))
+        if bad_source_urls:
+            fail(f"rows with invalid source_url: {bad_source_urls}")
+            hard_failures += 1
+        else:
+            print(
+                f"source_url: valid ({verified_url_count} verified URLs, "
+                f"{verified_none_count} verified 'none' sentinels, "
+                f"{unverified_url_count} non-blank non-verified URLs)"
+            )
 
     exact_text = Counter(r["quote_text"].strip() for r in rows)
     exact_dupes = {t: c for t, c in exact_text.items() if c > 1}

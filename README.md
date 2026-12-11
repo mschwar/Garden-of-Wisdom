@@ -8,8 +8,10 @@ Garden of Wisdom holds 324 curated quotes from many spiritual traditions, stored
 
 ## Repository Layout
 
-- `quotes.csv` — 324 curated quotes with tradition, author, source reference, item type, and verification status.
+- `quotes.csv` — 324 curated quotes with tradition, author, source reference, item type, verification status, and optional `source_url`.
 - `sources.csv` — 32 source manifest records linked from `quotes.csv`.
+- `docs/data/DATA_CONTRACT.md` — canonical CSV schema and `source_url` validation contract.
+- `docs/audits/2026-12-11-bahai-primary-source-audit/` — primary-source audit report, review table, and machine-readable mapping for the Bahá'í subset.
 - `index.html` & `browser/` — zero-backend static quote browser deployed to GitHub Pages (staged via `_site/`).
 - `exports/bahai-homepage-preview/v1/` — deterministic verified Bahá'í preview export consumed downstream (`collection.json`, `mapping.json`, `SHA256SUMS`).
 - `scripts/validate_quotes.py` — deterministic corpus validator for `quotes.csv` and `sources.csv`.
